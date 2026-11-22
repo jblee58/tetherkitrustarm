@@ -1,0 +1,94 @@
+# TetherKitNext static analysis configuration
+#
+# Trade-offs:
+#  * This project is a low-level driver dealing with the kernel ABI / USB wire formats, so it inevitably has many reinterpret_cast,
+#    C-style arrays, bit operations and magic constants; a batch of checks that do not suit systems programming are therefore disabled.
+#  * The data path requires zero allocation and no virtual-function overhead, so the performance-* group is kept, but
+#    performance-enum-size is disabled -- the underlying type of this project's protocol enums **must** exactly equal the wire-format
+#    field width (RNDIS is all LE32); shrinking them as the check suggests would corrupt the wire format.
+#  * Concurrency correctness is this project's core risk, so the whole concurrency-* and bugprone-* groups are kept.
+---
+Checks: >
+  bugprone-*,
+  concurrency-*,
+  performance-*,
+  portability-*,
+  modernize-*,
+  readability-*,
+  cppcoreguidelines-*,
+  misc-*,
+  clang-analyzer-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -cppcoreguidelines-avoid-c-arrays,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -cppcoreguidelines-avoid-do-while,
+  -cppcoreguidelines-init-variables,
+  -cppcoreguidelines-macro-usage,
+  -cppcoreguidelines-narrowing-conversions,
+  -cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  -cppcoreguidelines-pro-bounds-constant-array-index,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-type-cstyle-cast,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-pro-type-union-access,
+  -cppcoreguidelines-pro-type-vararg,
+  -misc-include-cleaner,
+  -performance-enum-size,
+  -misc-non-private-member-variables-in-classes,
+  -misc-no-recursion,
+  -modernize-avoid-c-arrays,
+  -modernize-use-designated-initializers,
+  -modernize-use-std-print,
+  -modernize-use-trailing-return-type,
+  -readability-function-cognitive-complexity,
+  -readability-math-missing-parentheses,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -readability-uppercase-literal-suffix
+
+WarningsAsErrors: ''
+HeaderFilterRegex: 'tetherkitnext/.*'
+FormatStyle: file
+
+CheckOptions:
+  # Naming conventions (consistent with the "Code Conventions" section of docs/DESIGN.md)
+  - key: readability-identifier-naming.NamespaceCase
+    value: lower_case
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumConstantPrefix
+    value: k
+  - key: readability-identifier-naming.EnumConstantCase
+    value: CamelCase
+  - key: readability-identifier-naming.FunctionCase
+    value: CamelCase
+  - key: readability-identifier-naming.MethodCase
+    value: CamelCase
+  - key: readability-identifier-naming.VariableCase
+    value: lower_case
+  - key: readability-identifier-naming.ParameterCase
+    value: lower_case
+  - key: readability-identifier-naming.PrivateMemberSuffix
+    value: _
+  - key: readability-identifier-naming.ProtectedMemberSuffix
+    value: _
+  - key: readability-identifier-naming.GlobalConstantPrefix
+    value: k
+  - key: readability-identifier-naming.GlobalConstantCase
+    value: CamelCase
+  - key: readability-identifier-naming.ConstexprVariablePrefix
+    value: k
+  - key: readability-identifier-naming.ConstexprVariableCase
+    value: CamelCase
+  - key: readability-identifier-naming.TypeAliasCase
+    value: CamelCase
+  - key: readability-identifier-naming.MacroDefinitionCase
+    value: UPPER_CASE
+  # The data path forbids implicit heap allocation; else-after-return is relaxed to allow an early-return style
+  - key: readability-else-after-return.WarnOnUnfixable
+    value: 'false'

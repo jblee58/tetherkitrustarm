@@ -1,0 +1,4 @@
+# SwiftPM build artifacts and resolved dependency state.
+.build/
+.swiftpm/
+Package.resolved

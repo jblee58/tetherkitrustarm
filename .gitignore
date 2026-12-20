@@ -1,0 +1,77 @@
+# ---- macOS ----
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+
+# ---- Rust ----
+target/
+**/*.rs.bk
+
+# ---- Swift / Xcode ----
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# ---- C / C++ / CMake ----
+build/
+build-*/
+out/
+cmake-build-*/
+install/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+_deps/
+
+# ---- Compilation intermediates ----
+*.o
+*.a
+*.so
+*.dylib
+*.dSYM/
+*.gcda
+*.gcno
+*.gcov
+*.profraw
+*.profdata
+
+# ---- Packaging / distribution artifacts ----
+dist/
+*.dmg
+*.app/
+
+# ---- Node / JS (sécurité) ----
+node_modules/
+
+# ---- Editors / IDEs ----
+.vscode/
+.idea/
+*.swp
+*.swo
+.cache/
+.clangd/
+
+# ---- Runtime / logs ----
+*.log
+*.pcap
+
+# ---- Local secrets (prévention) ----
+.env
+.env.*
+!.env.example
+*.p12
+*.pem
+*.key
+*.pfx
+*.mobileprovision

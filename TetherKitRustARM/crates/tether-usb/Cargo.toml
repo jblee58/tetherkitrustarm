@@ -1,0 +1,11 @@
+[package]
+name = "tether-usb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nusb.workspace = true
+serde.workspace = true
+tether-rndis = { path = "../tether-rndis" }
+thiserror.workspace = true

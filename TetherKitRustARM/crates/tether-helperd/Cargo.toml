@@ -1,0 +1,19 @@
+[package]
+name = "tether-helperd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tetherkitrustarm-helperd"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tether-core = { path = "../tether-core" }
+tether-net = { path = "../tether-net" }
+tether-usb = { path = "../tether-usb" }
+tracing.workspace = true
+tracing-subscriber.workspace = true

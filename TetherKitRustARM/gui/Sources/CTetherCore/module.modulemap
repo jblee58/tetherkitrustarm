@@ -1,0 +1,4 @@
+module CTetherCore {
+    header "include/tether_core.h"
+    export *
+}

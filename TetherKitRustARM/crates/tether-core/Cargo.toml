@@ -1,0 +1,17 @@
+[package]
+name = "tether-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+nusb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tether-net = { path = "../tether-net" }
+tether-rndis = { path = "../tether-rndis" }
+tether-usb = { path = "../tether-usb" }
+thiserror.workspace = true

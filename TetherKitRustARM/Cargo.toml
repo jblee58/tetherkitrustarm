@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tether-rndis",
+    "crates/tether-net",
+    "crates/tether-usb",
+    "crates/tether-core",
+    "crates/tether-helperd",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+authors = ["TetherKitRustARM Contributors"]
+license = "MIT"
+repository = "https://github.com/tetherkitrustarm/TetherKitRustARM"
+
+[workspace.dependencies]
+libc = "0.2"
+nusb = { version = "0.2", features = ["tokio"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

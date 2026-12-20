@@ -1,14 +1,20 @@
 //! Pure Rust USB RNDIS device discovery (via `nusb` / macOS IOKit) + ADB integration + RNDIS endpoints.
 
+pub mod provider;
 pub mod rndis_usb;
 
 use nusb::MaybeFuture;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 use tether_rndis::{is_rndis_control_signature, InterfaceSignature, DATA_SIGNATURE};
 use thiserror::Error;
+
+pub const DEFAULT_USB_TIMEOUT: Duration = Duration::from_secs(3);
+pub const DEFAULT_ADB_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Error)]
 pub enum UsbError {
@@ -21,7 +27,7 @@ pub enum UsbError {
 }
 
 /// Battery & thermal snapshot read over ADB.
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct AdbTelemetry {
     pub serial: String,
     pub model: Option<String>,
@@ -32,7 +38,7 @@ pub struct AdbTelemetry {
 }
 
 /// Discovered USB device candidate (RNDIS or Android ADB-capable).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct UsbDeviceSummary {
     pub stable_id: String,
     pub vendor_id: u16,
@@ -77,34 +83,101 @@ impl UsbDeviceSummary {
 }
 
 /// Enumerates all USB devices via `nusb` (IOKit) and enriches Android phones with ADB telemetry.
+/// Enforces a hard timeout so startup never stalls.
 pub fn discover_devices(include_adb: bool) -> Result<Vec<UsbDeviceSummary>, UsbError> {
-    let devices = nusb::list_devices()
-        .wait()
+    discover_devices_with_timeout(include_adb, DEFAULT_USB_TIMEOUT)
+}
+
+/// Same as `discover_devices`, bounded by an explicit `timeout`.
+pub fn discover_devices_with_timeout(
+    include_adb: bool,
+    timeout: Duration,
+) -> Result<Vec<UsbDeviceSummary>, UsbError> {
+    let deadline = Instant::now() + timeout;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .name("nusb-list-devices".to_string())
+        .spawn(move || {
+            let res = nusb::list_devices()
+                .wait()
+                .map(|iter| {
+                    iter.map(|info| {
+                        let mut control_iface = None;
+                        let mut data_iface = None;
+                        let mut saw_rndis = false;
+                        for iface in info.interfaces() {
+                            let sig = InterfaceSignature::new(
+                                iface.class(),
+                                iface.subclass(),
+                                iface.protocol(),
+                            );
+                            if is_rndis_control_signature(sig) && control_iface.is_none() {
+                                control_iface = Some(iface.interface_number());
+                                saw_rndis = true;
+                            } else if sig == DATA_SIGNATURE && data_iface.is_none() {
+                                data_iface = Some(iface.interface_number());
+                            }
+                        }
+                        let port_chain = info
+                            .port_chain()
+                            .iter()
+                            .map(|p| p.to_string())
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        (
+                            info.vendor_id(),
+                            info.product_id(),
+                            info.bus_id().to_string(),
+                            info.device_address(),
+                            port_chain,
+                            info.manufacturer_string().map(|s| s.to_string()),
+                            info.product_string().map(|s| s.to_string()),
+                            info.serial_number().map(|s| s.to_string()),
+                            saw_rndis,
+                            control_iface,
+                            data_iface,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                })
+                .map_err(|e| UsbError::Enumeration(e.to_string()));
+            let _ = tx.send(res);
+        })
         .map_err(|e| UsbError::Enumeration(e.to_string()))?;
 
-    let adb_map = if include_adb {
-        probe_adb_devices().unwrap_or_default()
+    let raw_devices = rx
+        .recv_timeout(remaining().max(Duration::from_millis(250)))
+        .map_err(|_| {
+            UsbError::Enumeration(format!(
+                "USB enumeration timed out after {} ms",
+                timeout.as_millis()
+            ))
+        })??;
+
+    let adb_budget = remaining().min(DEFAULT_ADB_TIMEOUT);
+    let adb_map = if include_adb && adb_budget > Duration::from_millis(200) {
+        probe_adb_devices_with_timeout(adb_budget).unwrap_or_default()
     } else {
         HashMap::new()
     };
 
     let mut out = Vec::new();
-    for info in devices {
-        let mut control_iface = None;
-        let mut data_iface = None;
-        let mut saw_rndis = false;
-
-        for iface in info.interfaces() {
-            let sig = InterfaceSignature::new(iface.class(), iface.subclass(), iface.protocol());
-            if is_rndis_control_signature(sig) && control_iface.is_none() {
-                control_iface = Some(iface.interface_number());
-                saw_rndis = true;
-            } else if sig == DATA_SIGNATURE && data_iface.is_none() {
-                data_iface = Some(iface.interface_number());
-            }
-        }
-
-        let serial = info.serial_number().map(|s| s.to_string());
+    for (
+        vendor_id,
+        product_id,
+        bus_id,
+        device_address,
+        port_chain,
+        manufacturer,
+        product,
+        serial,
+        saw_rndis,
+        control_iface,
+        data_iface,
+    ) in raw_devices
+    {
         let adb_entry = serial.as_ref().and_then(|sn| adb_map.get(sn).cloned());
 
         // Keep either active RNDIS devices or ADB-connected Android phones (so UI can offer auto-tether).
@@ -112,34 +185,21 @@ pub fn discover_devices(include_adb: bool) -> Result<Vec<UsbDeviceSummary>, UsbE
             continue;
         }
 
-        let port_chain = info
-            .port_chain()
-            .iter()
-            .map(|p| p.to_string())
-            .collect::<Vec<_>>()
-            .join(".");
-
         let stable_id = if let Some(ref sn) = serial {
-            format!("{:04x}:{:04x}-{}", info.vendor_id(), info.product_id(), sn)
+            format!("{vendor_id:04x}:{product_id:04x}-{sn}")
         } else {
-            format!(
-                "{:04x}:{:04x}-bus{}-port{}",
-                info.vendor_id(),
-                info.product_id(),
-                info.bus_id(),
-                port_chain
-            )
+            format!("{vendor_id:04x}:{product_id:04x}-bus{bus_id}-port{port_chain}")
         };
 
         out.push(UsbDeviceSummary {
             stable_id,
-            vendor_id: info.vendor_id(),
-            product_id: info.product_id(),
-            bus_id: info.bus_id().to_string(),
-            device_address: info.device_address(),
+            vendor_id,
+            product_id,
+            bus_id,
+            device_address,
             port_chain,
-            manufacturer: info.manufacturer_string().map(|s| s.to_string()),
-            product: info.product_string().map(|s| s.to_string()),
+            manufacturer,
+            product,
             serial_number: serial,
             is_rndis_ready: saw_rndis && data_iface.is_some(),
             control_interface: control_iface,
@@ -167,19 +227,19 @@ pub fn find_adb_binary() -> Option<&'static str> {
 
 /// Queries connected Android devices via `adb devices -l` and gathers battery/tethering info.
 pub fn probe_adb_devices() -> Result<HashMap<String, AdbTelemetry>, UsbError> {
+    probe_adb_devices_with_timeout(DEFAULT_ADB_TIMEOUT)
+}
+
+pub fn probe_adb_devices_with_timeout(
+    timeout: Duration,
+) -> Result<HashMap<String, AdbTelemetry>, UsbError> {
+    let deadline = Instant::now() + timeout;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+
     let adb = find_adb_binary().ok_or(UsbError::AdbNotFound)?;
-    let output = Command::new(adb)
-        .args(["devices", "-l"])
-        .output()
-        .map_err(|e| UsbError::AdbFailed(e.to_string()))?;
+    let stdout = provider::run_command_timeout(adb, &["devices", "-l"], remaining().max(Duration::from_millis(200)))
+        .map_err(UsbError::AdbFailed)?;
 
-    if !output.status.success() {
-        return Err(UsbError::AdbFailed(
-            String::from_utf8_lossy(&output.stderr).to_string(),
-        ));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
     let mut map = HashMap::new();
     for line in stdout.lines().skip(1) {
         let trimmed = line.trim();
@@ -209,14 +269,18 @@ pub fn probe_adb_devices() -> Result<HashMap<String, AdbTelemetry>, UsbError> {
             ..Default::default()
         };
 
-        if let Ok(cfg) = run_adb_shell(adb, serial, "getprop sys.usb.config") {
-            let trimmed_cfg = cfg.trim();
-            if !trimmed_cfg.is_empty() {
-                telemetry.usb_config = Some(trimmed_cfg.to_string());
+        if remaining() > Duration::from_millis(150) {
+            if let Ok(cfg) = run_adb_shell(adb, serial, "getprop sys.usb.config", remaining()) {
+                let trimmed_cfg = cfg.trim();
+                if !trimmed_cfg.is_empty() {
+                    telemetry.usb_config = Some(trimmed_cfg.to_string());
+                }
             }
         }
-        if let Ok(bat) = run_adb_shell(adb, serial, "dumpsys battery") {
-            parse_dumpsys_battery(&bat, &mut telemetry);
+        if remaining() > Duration::from_millis(150) {
+            if let Ok(bat) = run_adb_shell(adb, serial, "dumpsys battery", remaining()) {
+                parse_dumpsys_battery(&bat, &mut telemetry);
+            }
         }
 
         map.insert(serial.to_string(), telemetry);
@@ -228,21 +292,17 @@ pub fn probe_adb_devices() -> Result<HashMap<String, AdbTelemetry>, UsbError> {
 /// Enables RNDIS USB tethering automatically on an ADB-authorized Android phone.
 pub fn enable_adb_tethering(serial: &str) -> Result<String, UsbError> {
     let adb = find_adb_binary().ok_or(UsbError::AdbNotFound)?;
-    let out = run_adb_shell(adb, serial, "svc usb setFunctions rndis")?;
+    let out = run_adb_shell(adb, serial, "svc usb setFunctions rndis", Duration::from_secs(4))?;
     Ok(out.trim().to_string())
 }
 
-fn run_adb_shell(adb: &str, serial: &str, cmd: &str) -> Result<String, UsbError> {
-    let output = Command::new(adb)
-        .args(["-s", serial, "shell", cmd])
-        .output()
-        .map_err(|e| UsbError::AdbFailed(e.to_string()))?;
-    if !output.status.success() {
-        return Err(UsbError::AdbFailed(
-            String::from_utf8_lossy(&output.stderr).to_string(),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+fn run_adb_shell(adb: &str, serial: &str, cmd: &str, timeout: Duration) -> Result<String, UsbError> {
+    provider::run_command_timeout(
+        adb,
+        &["-s", serial, "shell", cmd],
+        timeout.max(Duration::from_millis(200)),
+    )
+    .map_err(UsbError::AdbFailed)
 }
 
 fn parse_dumpsys_battery(raw: &str, out: &mut AdbTelemetry) {

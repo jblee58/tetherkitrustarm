@@ -4,6 +4,7 @@ members = [
     "crates/tether-rndis",
     "crates/tether-net",
     "crates/tether-usb",
+    "crates/plexo_core",
     "crates/tether-core",
     "crates/tether-helperd",
 ]
@@ -13,7 +14,7 @@ version = "2.0.0"
 edition = "2024"
 authors = ["TetherKitRustARM Contributors"]
 license = "MIT"
-repository = "https://github.com/tetherkitrustarm/TetherKitRustARM"
+repository = "https://github.com/jblee58/tetherkitrustarm"
 
 [workspace.dependencies]
 libc = "0.2"

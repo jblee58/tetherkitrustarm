@@ -1,0 +1,10 @@
+[package]
+name = "plexo_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Isolated, lazily-initialized multi-network HTTP Range downloader inspired by anmolkapil/plexo (MIT)."
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

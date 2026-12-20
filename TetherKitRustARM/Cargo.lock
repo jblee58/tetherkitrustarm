@@ -199,6 +199,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
+name = "plexo_core"
+version = "2.0.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -343,6 +351,7 @@ name = "tether-core"
 version = "2.0.0"
 dependencies = [
  "nusb",
+ "plexo_core",
  "serde",
  "serde_json",
  "tether-net",

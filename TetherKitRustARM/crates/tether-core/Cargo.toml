@@ -9,6 +9,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
 nusb.workspace = true
+plexo_core = { path = "../plexo_core" }
 serde.workspace = true
 serde_json.workspace = true
 tether-net = { path = "../tether-net" }

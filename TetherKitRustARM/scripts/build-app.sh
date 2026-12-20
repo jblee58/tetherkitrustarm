@@ -51,8 +51,14 @@ plutil -lint "${CONTENTS}/Library/LaunchDaemons/com.tetherkitrustarm.helperd.pli
 if [[ -f "${GUI_DIR}/Resources/AppIcon.icns" ]]; then
   cp "${GUI_DIR}/Resources/AppIcon.icns" "${CONTENTS}/Resources/AppIcon.icns"
 fi
+if [[ -d "${ROOT_DIR}/assets" ]]; then
+  mkdir -p "${CONTENTS}/Resources/assets"
+  cp "${ROOT_DIR}/assets/"*.png "${CONTENTS}/Resources/assets/"
+fi
 cp "${ROOT_DIR}/LICENSE" "${CONTENTS}/Resources/LICENSE.txt"
 cp "${ROOT_DIR}/CREDITS.md" "${CONTENTS}/Resources/CREDITS.md"
+cp "${ROOT_DIR}/THIRD_PARTY_NOTICES.md" "${CONTENTS}/Resources/THIRD_PARTY_NOTICES.md"
+cp "${ROOT_DIR}/CHANGELOG.md" "${CONTENTS}/Resources/CHANGELOG.md"
 
 echo "==> Signing bundle (ad-hoc with explicit identifiers)"
 codesign --force --sign - --timestamp=none "${CONTENTS}/Frameworks/libtether_core.dylib"

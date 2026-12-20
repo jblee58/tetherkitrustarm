@@ -4,10 +4,62 @@
 use crate::{NetError, IFNAMSIZ, SIOCGIFADDR, SIOCGIFNETMASK};
 use serde::{Deserialize, Serialize};
 use std::ffi::CStr;
+use std::io::Read;
 use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
 use std::time::{Duration, Instant};
+
+const CMD_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn run_net_cmd(program: &str, args: &[&str]) -> Result<String, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{program} spawn: {e}"))?;
+    let mut out_h = child.stdout.take().map(|mut s| {
+        thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = s.read_to_end(&mut b);
+            b
+        })
+    });
+    let mut err_h = child.stderr.take().map(|mut s| {
+        thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = s.read_to_end(&mut b);
+            b
+        })
+    });
+    let deadline = Instant::now() + CMD_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{program} timed out"));
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{program} wait: {e}"));
+            }
+        }
+    };
+    let stdout = out_h.take().and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = err_h.take().and_then(|h| h.join().ok()).unwrap_or_default();
+    if !status.success() {
+        return Err(String::from_utf8_lossy(&stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct NetworkState {
@@ -63,15 +115,9 @@ pub fn query_network_state(interface: &str) -> NetworkState {
 /// Applies DHCP on `fethX` (`ipconfig set <iface> DHCP`) and waits up to 10s
 /// for a stable lease + installs scoped/global routes.
 pub fn apply_dhcp(interface: &str, set_default_route: bool) -> Result<NetworkState, NetError> {
-    let out = Command::new("/usr/sbin/ipconfig")
-        .args(["set", interface, "DHCP"])
-        .output()
-        .map_err(|e| NetError::NetworkConfig(format!("failed to invoke ipconfig: {e}")))?;
-
-    if !out.status.success() {
+    if let Err(err) = run_net_cmd("/usr/sbin/ipconfig", &["set", interface, "DHCP"]) {
         return Err(NetError::NetworkConfig(format!(
-            "ipconfig set {interface} DHCP failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+            "ipconfig set {interface} DHCP failed: {err}"
         )));
     }
 
@@ -105,28 +151,15 @@ pub fn apply_dhcp(interface: &str, set_default_route: bool) -> Result<NetworkSta
 
     if !state.router.is_empty() {
         // Install scoped default route so per-interface sockets / IP_BOUND_IF always resolve cleanly
-        let _ = Command::new("/sbin/route")
-            .args(["-n", "delete", "-inet", "-ifscope", interface, "default"])
-            .output();
-        let _ = Command::new("/sbin/route")
-            .args([
-                "-n",
-                "add",
-                "-inet",
-                "-ifscope",
-                interface,
-                "default",
-                &state.router,
-            ])
-            .output();
+        let _ = run_net_cmd("/sbin/route", &["-n", "delete", "-inet", "-ifscope", interface, "default"]);
+        let _ = run_net_cmd(
+            "/sbin/route",
+            &["-n", "add", "-inet", "-ifscope", interface, "default", &state.router],
+        );
 
         if set_default_route {
-            let _ = Command::new("/sbin/route")
-                .args(["-n", "change", "-inet", "default", &state.router])
-                .output();
-            let _ = Command::new("/sbin/route")
-                .args(["-n", "add", "-inet", "default", &state.router])
-                .output();
+            let _ = run_net_cmd("/sbin/route", &["-n", "change", "-inet", "default", &state.router]);
+            let _ = run_net_cmd("/sbin/route", &["-n", "add", "-inet", "default", &state.router]);
         }
     }
 
@@ -134,32 +167,20 @@ pub fn apply_dhcp(interface: &str, set_default_route: bool) -> Result<NetworkSta
 }
 
 pub fn clear_dhcp(interface: &str) {
-    let _ = Command::new("/usr/sbin/ipconfig")
-        .args(["set", interface, "NONE"])
-        .output();
+    let _ = run_net_cmd("/usr/sbin/ipconfig", &["set", interface, "NONE"]);
 }
 
 fn read_ipconfig_summary(interface: &str) -> (String, Vec<String>) {
     let mut router = String::new();
     let mut dns = Vec::new();
-    if let Ok(out) = Command::new("/usr/sbin/ipconfig")
-        .args(["getoption", interface, "router"])
-        .output()
-    {
-        if out.status.success() {
-            router = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        }
+    if let Ok(out) = run_net_cmd("/usr/sbin/ipconfig", &["getoption", interface, "router"]) {
+        router = out.trim().to_string();
     }
-    if let Ok(out) = Command::new("/usr/sbin/ipconfig")
-        .args(["getoption", interface, "domain_name_server"])
-        .output()
-    {
-        if out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let s = line.trim();
-                if !s.is_empty() {
-                    dns.push(s.to_string());
-                }
+    if let Ok(out) = run_net_cmd("/usr/sbin/ipconfig", &["getoption", interface, "domain_name_server"]) {
+        for line in out.lines() {
+            let s = line.trim();
+            if !s.is_empty() {
+                dns.push(s.to_string());
             }
         }
     }
@@ -167,19 +188,13 @@ fn read_ipconfig_summary(interface: &str) -> (String, Vec<String>) {
 }
 
 fn check_is_primary_default_route(interface: &str) -> bool {
-    if let Ok(out) = Command::new("/sbin/route")
-        .args(["-n", "get", "default"])
-        .output()
-    {
-        if out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout);
-            return text.lines().any(|l| {
-                l.trim_start()
-                    .strip_prefix("interface:")
-                    .map(|v| v.trim() == interface)
-                    .unwrap_or(false)
-            });
-        }
+    if let Ok(text) = run_net_cmd("/sbin/route", &["-n", "get", "default"]) {
+        return text.lines().any(|l| {
+            l.trim_start()
+                .strip_prefix("interface:")
+                .map(|v| v.trim() == interface)
+                .unwrap_or(false)
+        });
     }
     false
 }
@@ -187,10 +202,9 @@ fn check_is_primary_default_route(interface: &str) -> bool {
 /// Cleans up leftover `feth*` interfaces left by an abruptly killed daemon.
 pub fn cleanup_orphan_feths() -> usize {
     let mut cleaned = 0;
-    let Ok(out) = Command::new("/sbin/ifconfig").args(["-l"]).output() else {
+    let Ok(list) = run_net_cmd("/sbin/ifconfig", &["-l"]) else {
         return 0;
     };
-    let list = String::from_utf8_lossy(&out.stdout);
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
     if fd < 0 {
         return 0;

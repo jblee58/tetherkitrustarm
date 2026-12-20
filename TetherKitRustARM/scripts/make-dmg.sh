@@ -16,6 +16,8 @@ trap 'rm -rf "${STAGE_DIR}"' EXIT
 cp -R "${APP_DIR}" "${STAGE_DIR}/TetherKitRustARM.app"
 ln -s /Applications "${STAGE_DIR}/Applications"
 cp "${ROOT_DIR}/CREDITS.md" "${STAGE_DIR}/CREDITS.md"
+cp "${ROOT_DIR}/THIRD_PARTY_NOTICES.md" "${STAGE_DIR}/THIRD_PARTY_NOTICES.md"
+cp "${ROOT_DIR}/CHANGELOG.md" "${STAGE_DIR}/CHANGELOG.md"
 cp "${ROOT_DIR}/LICENSE" "${STAGE_DIR}/LICENSE.txt"
 
 rm -f "${DMG_PATH}"
